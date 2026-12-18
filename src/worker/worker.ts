@@ -268,6 +268,9 @@ async function speak(id: number, text: string, p: SpeakParams): Promise<void> {
   let audioSeconds = 0;
   let computeMs = tFront;
   for (let i = 0; i < pieces.length; i++) {
+    // onnxruntime's run() settles through microtasks only; without a macrotask turn here a
+    // 'stop' message would wait in the event queue until every piece is done
+    await new Promise((resolve) => setTimeout(resolve, 0));
     if (cancelled.has(id)) break;
     const t1 = performance.now();
     const a = await acoustic(pieces[i].ids, pieces[i].stress, p);
@@ -276,6 +279,7 @@ async function speak(id: number, text: string, p: SpeakParams): Promise<void> {
     computeMs += ms;
     const seconds = wave.length / __MODEL__.sampleRate;
     audioSeconds += seconds;
+    await new Promise((resolve) => setTimeout(resolve, 0));
     if (cancelled.has(id)) break;
     post({ type: 'audio', id, index: i, samples: wave, seconds, computeMs: ms, frames: a.frames }, [wave.buffer]);
   }

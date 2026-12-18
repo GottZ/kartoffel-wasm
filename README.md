@@ -41,7 +41,12 @@ with one thread instead of several):
     font-src 'self'; connect-src 'self'; worker-src 'self'; media-src 'self' blob:;
     base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 
-`.wasm` must be served as `application/wasm`.
+Any content type works for the worker's files: they are `.gz` files that the worker fetches
+and inflates itself (`DecompressionStream`); the server need not compress anything. The license
+texts of what the page serves (this repository's MIT license, the front end's Apache-2.0 license
+and notice, ONNX Runtime's license and third-party notices, which `build.sh` fetches from the
+onnxruntime repository at the npm package's version and checks against pinned sha256) are copied
+into `dist/` and linked from the page.
 
 ## Tests
 
@@ -55,7 +60,9 @@ COOP/COEP). Browser tests use headless Chrome through a globally installed puppe
     node test/narrow.cjs http://127.0.0.1:8411/ out/      # 375 px wide, touch, dark mode
     node test/parity-frontend.cjs http://127.0.0.1:8411/ test/corpus/dev.jsonl REF.jsonl
     node test/e2e.cjs http://127.0.0.1:8411/ out/e2e      # model-card samples, for test/e2e.py
+    node test/ui.cjs http://127.0.0.1:8411/ out/          # Stopp, WAV button, example while speaking, Ctrl+Enter
     node test/tempo.cjs http://127.0.0.1:8411/            # real-time factor, 1/2/4 threads
+    node test/chunks-node.mjs REF.jsonl                   # sentence split over real token sequences
 
 `test/run-all.sh URL OUTDIR [--whisper MODEL]` runs all of them against one address, with the
 Python references made first. Python side (in `.venv`; the word error rate needs
@@ -83,7 +90,7 @@ kept away from the port while it was written).
 
 All figures from one machine: Intel Xeon E-2176G (6 cores, 12 threads, 3.7 GHz), Linux,
 headless Chrome 155, Python 3.12 with PyTorch 2.16 (CPU) and onnxruntime 1.32. The machine runs
-other work at the same time (1-minute load average between 3 and 25 during the measurements), so
+other work at the same time (1-minute load average between 3 and 32 during the measurements), so
 timings vary by a factor of up to two between runs; each figure names its spread or is a median.
 
 **Front-end parity** (`test/parity-frontend.cjs`, in Chrome, against `tools/reference_frontend.py`):
@@ -119,14 +126,14 @@ samples, `test/tempo.cjs` / `test/tempo.py`):
 
 | | 1 thread | 2 threads | 4 threads |
 |---|---|---|---|
-| Chrome, this page | 3.9–4.8× | 5.6–8.1× | 2.9–8.3× (load-dependent) |
+| Chrome, this page | 3.9–5.0× | 5.6–8.3× | 10.7–12.2× (2.9× when the machine was busy) |
 | Python, PyTorch `synthesize` | 15.2× | – | 31.2× |
 | Python, onnxruntime, same graphs | 14.3× | – | 19.0× |
 
 With one thread the vocoder takes 74 % of the time and its convolutions 71 % of the vocoder;
 the same vocoder runs 3.1× slower in onnxruntime-web's WebAssembly (SIMD) than natively (1.41 s
 against 0.46 s for 7.6 s of audio). Without cross-origin isolation (one thread) the first
-sentence after loading is computed at 4.6× real time.
+two sentences after loading are computed at 4.6–4.8× and 4.8–5.1× real time.
 
 **Loading** (local server compressing with gzip, median of three runs each, both variants measured
 alternately, before the worker's files were stored compressed):
@@ -140,9 +147,13 @@ alternately, before the worker's files were stored compressed):
 | memory of page and workers | 138 MB | 455 MB |
 | bytes over the wire, first visit | 37.5 MB | 48.2 MB |
 
-The page downloads 37.4 MB on the first visit (37.0 MB for the worker's files, compressed:
-runtime 3.8 MB, acoustic graphs 20.4 MB, vocoder 7.6 MB, lexicon and letter-to-sound model
-5.2 MB; the page itself 0.4 MB) and a few kilobytes on later visits.
+The page as shipped, on <https://kartoffel.gottz.de/> (requested from the same machine, so with
+next to no network delay; median of three runs): ready after 2.4 s with an empty cache and 1.2 s
+on a second visit; "Sprechen" right after ready gives the first audio 0.7 s / 0.5 s later (the
+worker first finishes a warm-up sentence), later requests 0.4 s; 137 MB for page and workers. It
+downloads 37.3 MB on the first visit (37.0 MB for the worker's files, compressed: runtime
+3.8 MB, acoustic graphs 20.4 MB, vocoder 7.6 MB, lexicon and letter-to-sound model 5.2 MB; the
+page itself 0.4 MB) and 6 KB on later visits.
 
 ## Deviations
 
@@ -154,9 +165,12 @@ runtime 3.8 MB, acoustic graphs 20.4 MB, vocoder 7.6 MB, lexicon and letter-to-s
   `exp(x) - 1` and `log(1 + x)` take their place.
 - **Sentences:** the original synthesizes the whole text in one pass. The page phonemizes the
   whole text the same way, then cuts the tokens after `.`, `?`, `!` and `…` (with closing
-  quotes and brackets), and pieces longer than 300 tokens at the last clause mark or word
-  boundary; each piece gets `<bos>`/`<eos>`, is synthesized and normalized to a peak of 0.92
-  on its own, as if `synthesize` had been called per sentence.
+  quotes and brackets), joins pieces with fewer than 20 phones to the next one, and cuts pieces
+  longer than 300 tokens at the last clause mark or word boundary. Each piece gets
+  `<bos>`/`<eos>` and is synthesized and normalized to a peak of 0.92 on its own. At a real
+  sentence end that is what `synthesize` gives for the sentence alone; a dot the normalizer
+  keeps (an unknown abbreviation such as "med.", "1.2.3") also ends a piece once it holds 20
+  phones. `test/chunks-node.mjs` checks on both corpora that the pieces add up to the text.
 - **Vocoder noise:** `vocoder.onnx` draws its noise (and random start phases for harmonics 2–9,
   whose weights are below 0.004 against 0.445 for the fundamental) inside the graph; it cannot
   be seeded from outside. The original's PyTorch vocoder draws unseeded noise too, so neither
@@ -164,8 +178,8 @@ runtime 3.8 MB, acoustic graphs 20.4 MB, vocoder 7.6 MB, lexicon and letter-to-s
   original's own run-to-run spread. `vocoder.onnx` carries the fp32 weights of which
   `model.safetensors` holds the fp16 rounding.
 - **Flow noise:** same Mersenne Twister and Box–Muller as torch's CPU generator, with
-  transcendental functions in double precision; values differ from torch (AVX2 build) by at most
-  1.2e-6 before the 0.08 noise scale.
+  transcendental functions in double precision; over 1.12 million values (7 seeds) they differ
+  from torch (AVX2 build) by at most 1.7e-6, before the 0.08 noise scale.
 - **WAV export:** 16-bit PCM, mono, 24 kHz, as `soundfile` writes by default; rounding to the
   nearest integer (halves away from zero) instead of libsndfile's rounding.
 
@@ -186,8 +200,9 @@ runtime 3.8 MB, acoustic graphs 20.4 MB, vocoder 7.6 MB, lexicon and letter-to-s
   classes; only `String.prototype.normalize` comes from the browser, applied so that characters
   newer than Unicode 15.0 do not change the result (checked against Python on 20 000 random
   strings). A browser with Unicode older than 15.0 is not covered.
-- The letter-to-sound model takes about 15 ms per unknown word; a text with many unknown words
-  waits correspondingly longer for its first sentence.
+- The whole text is phonemized before the first piece is synthesized: 0.65 s for 20 000
+  characters of book text (Node, same machine); the letter-to-sound model adds about 15 ms per
+  unknown word, so a long text full of unknown words waits seconds for its first sentence.
 
 ## License
 

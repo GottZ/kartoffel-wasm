@@ -34,6 +34,9 @@ PYTHON_VERSION=${PYTHON_VERSION:-3.12}
 
 # onnxruntime-web 1.31.1 from npm (package-lock.json pins the tarball's integrity);
 # the two files the page serves are checked once more here.
+ORT_VERSION=1.31.1
+ORT_LICENSE_SHA256=2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c
+ORT_NOTICES_SHA256=143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3
 ORT_WASM_SHA256=4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d
 ORT_MJS_SHA256=30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3
 
@@ -53,6 +56,23 @@ while read -r sum file; do
     echo "$sum  $target" | sha256sum -c --status || { echo "checksum mismatch: $file" >&2; exit 1; }
 done < upstream.sha256
 echo "$UPSTREAM_REVISION" > upstream/REVISION
+
+# license and third-party notices of ONNX Runtime at the version of onnxruntime-web (the npm
+# package ships neither); served with the page
+mkdir -p upstream/onnxruntime-$ORT_VERSION
+while read -r sum file; do
+    target="upstream/onnxruntime-$ORT_VERSION/$file"
+    if [ -f "$target" ] && echo "$sum  $target" | sha256sum -c --status; then
+        continue
+    fi
+    curl -fsSL --retry 3 -o "$target.part" \
+        "https://raw.githubusercontent.com/microsoft/onnxruntime/v$ORT_VERSION/$file"
+    mv "$target.part" "$target"
+    echo "$sum  $target" | sha256sum -c --status || { echo "checksum mismatch: onnxruntime $file" >&2; exit 1; }
+done <<EOF2
+$ORT_LICENSE_SHA256 LICENSE
+$ORT_NOTICES_SHA256 ThirdPartyNotices.txt
+EOF2
 
 # 2. Python tools (ONNX export, front-end data)
 if [ ! -x .venv/bin/python ]; then

@@ -31,6 +31,9 @@ done
 [ -s "$out/e2e-ref/07.json" ] || $PY test/e2e.py reference upstream/model build/onnx "$out/e2e-ref" 2>> "$out/reference.log"
 
 run smoke node test/smoke.cjs "$url" "$out/smoke"
+run ui node test/ui.cjs "$url" "$out/ui"
+run chunks-dev node test/chunks-node.mjs "$out/ref-dev.jsonl"
+run chunks-holdout node test/chunks-node.mjs "$out/ref-holdout.jsonl"
 run parity-frontend-dev node test/parity-frontend.cjs "$url" test/corpus/dev.jsonl "$out/ref-dev.jsonl" "$out/parity-frontend-dev.json"
 run parity-frontend-holdout node test/parity-frontend.cjs "$url" test/corpus/holdout.jsonl "$out/ref-holdout.jsonl" "$out/parity-frontend-holdout.json"
 run e2e-browser node test/e2e.cjs "$url" "$out/e2e"

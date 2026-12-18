@@ -115,6 +115,14 @@ const html = readFileSync(join(root, 'web', 'index.html'), 'utf8')
 if (/__[A-Z]+__/.test(html)) throw new Error('unreplaced placeholder in index.html');
 writeFileSync(join(out, 'index.html'), html);
 copyFileSync(join(root, 'web', 'favicon.svg'), join(out, 'favicon.svg'));
+// license texts of what the page serves, linked from the page
+copyFileSync(join(root, 'LICENSE'), join(out, 'LICENSE.txt'));
+copyFileSync(join(root, 'src', 'frontend', 'LICENSE'), join(out, 'frontend-LICENSE.txt'));
+copyFileSync(join(root, 'src', 'frontend', 'NOTICE'), join(out, 'frontend-NOTICE.txt'));
+const ortVersion = JSON.parse(readFileSync(join(root, 'node_modules', 'onnxruntime-web', 'package.json'), 'utf8')).version;
+const ortLicenses = join(root, 'upstream', `onnxruntime-${ortVersion}`);
+copyFileSync(join(ortLicenses, 'LICENSE'), join(out, 'onnxruntime-LICENSE.txt'));
+copyFileSync(join(ortLicenses, 'ThirdPartyNotices.txt'), join(out, 'onnxruntime-ThirdPartyNotices.txt'));
 if (args.extra) for (const f of readdirSync(resolve(args.extra))) copyFileSync(join(resolve(args.extra), f), join(out, f));
 
 const manifest = { assets, worker: workerFile, app: appFile, style: styleFile, mascot: mascot.file };

@@ -31,14 +31,14 @@ const check = (name, ok, detail = '') => {
     await page.keyboard.press('KeyA');
     await page.keyboard.up('Control');
     await page.keyboard.press('Backspace');
-    await page.keyboard.type('Guten Tag! Heute ist der 18. Dezember 2026, es ist 9:30 Uhr.');
+    await page.keyboard.type('Guten Morgen, heute ist der 18. Dezember 2026. Um 9:30 Uhr beginnt die Sitzung im großen Saal.');
     await page.select('#voice', 'm10');
     await page.click('input[name="emotion"][value="happy"]');
     await page.click('#speak');
     await page.waitForFunction(() => /^Fertig/.test(document.getElementById('status').textContent), { timeout: 120000 });
     const status = await page.$eval('#status', (e) => e.textContent);
     const figures = await page.$$eval('#figures dd', (els) => els.map((e) => e.textContent));
-    check('speak via UI', /Fertig: 2 Sätze/.test(status), `${status} | erster Ton ${figures[0]}, Rechenzeit ${figures[1]}, Länge ${figures[2]}, ${figures[3]}`);
+    check('speak via UI', /Fertig: 2 Abschnitte/.test(status), `${status} | erster Ton ${figures[0]}, Rechenzeit ${figures[1]}, Länge ${figures[2]}, ${figures[3]}`);
     await page.screenshot({ path: `${out}/2-spoken.png`, fullPage: true });
 
     const bytes = await page.evaluate(() => window.kartoffel.wav());
@@ -49,7 +49,7 @@ const check = (name, ok, detail = '') => {
     check('wav length', info.seconds > 2 && info.seconds < 12, `${info.seconds.toFixed(2)} s`);
     check('wav energy', info.rms > 0.03 && info.peak > 0.5 && info.peak <= 1, `rms ${info.rms.toFixed(3)}, peak ${info.peak.toFixed(3)}`);
 
-    // keyboard: the controls are reachable with Tab and Ctrl+Enter speaks
+    // keyboard: the controls are reachable with Tab, each with a visible focus ring (test/ui.cjs: Ctrl+Enter)
     await page.focus('#text');
     const order = [];
     for (let i = 0; i < 14; i++) {

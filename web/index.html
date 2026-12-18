@@ -19,7 +19,7 @@
     <img class="mascot" src="__MASCOT__" width="512" height="512" alt="Gezeichnete Kartoffeln mit Hüten und Kopfhörern singen um ein Mikrofon, darüber ein Band mit der Aufschrift „Drillinge!“">
   </header>
 
-  <form class="desk" id="desk" autocomplete="off">
+  <form class="desk" id="desk" autocomplete="off" novalidate>
     <div class="page">
       <label class="field-label" for="text">Text</label>
       <textarea id="text" name="text" rows="6" maxlength="20000" spellcheck="true">Das ist ja der absolute Wahnsinn, schau dir dieses Ergebnis auf deiner CPU an!</textarea>
@@ -52,7 +52,7 @@
         <input id="seed" name="seed" type="number" inputmode="numeric" min="0" max="4294967295" step="1" value="1234">
         <label class="field-label" for="steps">Flow-Schritte</label>
         <input id="steps" name="steps" type="number" inputmode="numeric" min="1" max="8" step="1" value="1" aria-describedby="steps-hint">
-        <p class="hint" id="steps-hint">Das Modell ist auf einen Schritt trainiert; gleicher Startwert, gleicher Ton.</p>
+        <p class="hint" id="steps-hint">Das Modell ist auf einen Schritt trainiert. Der Startwert legt das Rauschen des Flows fest; der Vocoder würfelt wie im Original bei jedem Lauf neu, daher klingt derselbe Satz nie bitgleich.</p>
       </details>
 
       <div class="actions">
@@ -74,9 +74,9 @@
   <section class="loading" id="loading" aria-labelledby="loading-title">
     <h2 id="loading-title">Dateien</h2>
     <ul class="bars">
-      <li><span class="bar-name">Modell</span><progress id="p-model" max="1" value="0"></progress><span class="bar-bytes" id="b-model">–</span></li>
-      <li><span class="bar-name">Laufzeit</span><progress id="p-runtime" max="1" value="0"></progress><span class="bar-bytes" id="b-runtime">–</span></li>
-      <li><span class="bar-name">Lexikon</span><progress id="p-lexicon" max="1" value="0"></progress><span class="bar-bytes" id="b-lexicon">–</span></li>
+      <li><span class="bar-name" id="n-model">Modell</span><progress id="p-model" max="1" value="0" aria-labelledby="n-model" aria-describedby="b-model"></progress><span class="bar-bytes" id="b-model">–</span></li>
+      <li><span class="bar-name" id="n-runtime">Laufzeit</span><progress id="p-runtime" max="1" value="0" aria-labelledby="n-runtime" aria-describedby="b-runtime"></progress><span class="bar-bytes" id="b-runtime">–</span></li>
+      <li><span class="bar-name" id="n-lexicon">Lexikon</span><progress id="p-lexicon" max="1" value="0" aria-labelledby="n-lexicon" aria-describedby="b-lexicon"></progress><span class="bar-bytes" id="b-lexicon">–</span></li>
     </ul>
     <p class="hint" id="load-note">Beim ersten Besuch lädt die Seite die Dateien einmal herunter; danach kommen sie aus dem Speicher deines Browsers.</p>
   </section>
@@ -94,8 +94,8 @@
     <h3>Lizenzen</h3>
     <ul>
       <li>Modell, Vocoder, Aussprachelexikon und die Zeichnung der Drillinge: Sebastian Bodza, <a href="https://creativecommons.org/licenses/by/4.0/deed.de">CC BY 4.0</a>. Das Textfrontend <code>dizione</code> ist laut Modell-Repository Apache-2.0. Die Aussprachen im Lexikon stammen laut <code>dizione</code> aus dem deutschen Wiktionary (auch über <a href="https://github.com/CUNY-CL/wikipron">WikiPron</a>); Wiktionary-Inhalte stehen unter <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de">CC BY-SA</a>, Urheber sind die Autorinnen und Autoren des Wiktionary.</li>
-      <li>ONNX Runtime Web: Microsoft, MIT-Lizenz.</li>
-      <li>Diese Seite: MIT-Lizenz; das nach TypeScript übertragene Textfrontend steht wie <code>dizione</code> unter der Apache-Lizenz 2.0. <a href="https://github.com/GottZ/kartoffel-wasm">Quelltext</a>.</li>
+      <li>ONNX Runtime Web 1.31.1: Microsoft, <a href="onnxruntime-LICENSE.txt">MIT-Lizenz</a>; die enthaltenen Fremdbibliotheken (u. a. Abseil, Protocol Buffers, Eigen, FlatBuffers, ONNX) mit ihren Lizenzen stehen in den <a href="onnxruntime-ThirdPartyNotices.txt">Third Party Notices</a>.</li>
+      <li>Diese Seite: <a href="LICENSE.txt">MIT-Lizenz</a>; das nach TypeScript übertragene Textfrontend steht wie <code>dizione</code> unter der <a href="frontend-LICENSE.txt">Apache-Lizenz 2.0</a> (<a href="frontend-NOTICE.txt">Herkunft und Änderungen</a>). <a href="https://github.com/GottZ/kartoffel-wasm">Quelltext</a>.</li>
     </ul>
   </section>
 </main>

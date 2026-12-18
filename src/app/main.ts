@@ -329,6 +329,9 @@ function run(textValue: string, v: Voice, onAudio?: (samples: Float32Array) => v
   });
 }
 
+let generation = 0;
+let halted = 0;
+
 async function speak() {
   if (!ready) return;
   const value = text.value;
@@ -338,6 +341,9 @@ async function speak() {
     return;
   }
   if (current) stop();
+  // a newer request takes over the page; the older one only finishes in the worker
+  const mine = ++generation;
+  const latest = () => mine === generation;
   const v = settings();
   ensureAudio();
   stopAudio();
@@ -352,12 +358,14 @@ async function speak() {
   lastName = `kartoffel-${v.voice}-${v.emotion}`;
   try {
     const result = await run(value, v, (samples) => {
+      if (!latest() || halted === mine) return;
       pieces.push(samples);
       schedule(samples);
       saveBtn.disabled = false;
       animate();
-      setStatus(pieces.length === 1 ? 'Spricht …' : `Spricht, Satz ${pieces.length} ist fertig …`);
+      setStatus(pieces.length === 1 ? 'Spricht …' : `Spricht, Abschnitt ${pieces.length} ist fertig …`);
     });
+    if (!latest()) return;
     current = 0;
     figures.hidden = false;
     $('fig-first').textContent = result.firstAudioMs >= 0 ? `${numberDe(result.firstAudioMs / 1000, 2)} s` : '–';
@@ -367,10 +375,11 @@ async function speak() {
     if (result.stopped) setStatus('Angehalten.');
     else {
       const unknown = result.unknown.length ? ` Unbekannte Laute: ${result.unknown.join(' ')}.` : '';
-      setStatus(`Fertig: ${result.pieces.length} ${result.pieces.length === 1 ? 'Satz' : 'Sätze'}.${unknown}`);
+      setStatus(`Fertig: ${result.pieces.length} ${result.pieces.length === 1 ? 'Abschnitt' : 'Abschnitte'}.${unknown}`);
     }
     if (!sources.length) stopBtn.disabled = true;
   } catch (error) {
+    if (!latest()) return;
     current = 0;
     stopBtn.disabled = true;
     const kind = (error as { kind?: string }).kind;
@@ -378,12 +387,13 @@ async function speak() {
     else if (kind === 'nothing') setStatus('In diesem Text ist nichts zum Aussprechen: keine Wörter, Zahlen oder Buchstaben.', true);
     else setStatus(`Fehler beim Rechnen: ${(error as Error).message}`, true);
   } finally {
-    speakBtn.disabled = false;
+    if (latest()) speakBtn.disabled = false;
   }
 }
 
 function stop() {
   if (current) send({ type: 'stop', id: current });
+  halted = generation;
   stopAudio();
   draw();
   stopBtn.disabled = true;
@@ -453,4 +463,14 @@ showScale();
       send({ type: 'acoustic', id, ids, stress, voice: 'f01', emotion: 'neutral', scale: 1, seed: 1234, steps: 1, ...v });
     }),
   wav: () => (pieces.length ? encodeWav(pieces, SR).arrayBuffer().then((b) => Array.from(new Uint8Array(b))) : null),
+  state: () => ({
+    pieces: pieces.length,
+    samples: pieces.reduce((a, p) => a + p.length, 0),
+    playing: sources.length,
+    computing: current !== 0,
+    status: statusEl.textContent,
+    speakDisabled: speakBtn.disabled,
+    stopDisabled: stopBtn.disabled,
+    saveDisabled: saveBtn.disabled,
+  }),
 };
