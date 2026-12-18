@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Kartoffel-TinyVoca im Browser – deutsche Sprachausgabe auf deinem Gerät</title>
+<meta name="description" content="Das deutsche Sprachmodell Kartoffel-TinyVoca v0.6 von Sebastian Bodza, vollständig im Browser: 73 Stimmen, acht Gefühle, nichts verlässt dein Gerät.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="__STYLE__">
+</head>
+<body>
+<main>
+  <header class="masthead">
+    <div class="title">
+      <h1>Kartoffel-TinyVoca</h1>
+      <p class="lede">Deutsche Sprachausgabe mit 73 Stimmen und acht Gefühlen. Gerechnet wird in diesem Browserfenster; dein Text und der Ton verlassen dein Gerät nicht.</p>
+    </div>
+    <img class="mascot" src="__MASCOT__" width="512" height="512" alt="Gezeichnete Kartoffeln mit Hüten und Kopfhörern singen um ein Mikrofon, darüber ein Band mit der Aufschrift „Drillinge!“">
+  </header>
+
+  <form class="desk" id="desk" autocomplete="off">
+    <div class="page">
+      <label class="field-label" for="text">Text</label>
+      <textarea id="text" name="text" rows="6" maxlength="20000" spellcheck="true">Das ist ja der absolute Wahnsinn, schau dir dieses Ergebnis auf deiner CPU an!</textarea>
+      <div class="track" id="track-box">
+        <canvas id="track" width="1200" height="96" aria-hidden="true"></canvas>
+        <p class="track-note" id="track-note">Hier erscheint der Ton, Satz für Satz, sobald er gerechnet ist.</p>
+      </div>
+      <fieldset class="examples">
+        <legend>Beispiele aus der Modellkarte</legend>
+        <ul id="examples"></ul>
+      </fieldset>
+    </div>
+
+    <div class="controls">
+      <label class="field-label" for="voice">Stimme</label>
+      <select id="voice" name="voice"></select>
+
+      <fieldset class="emotions">
+        <legend class="field-label">Gefühl</legend>
+        <div class="emotion-grid" id="emotions"></div>
+      </fieldset>
+
+      <label class="field-label" for="scale">Stärke des Gefühls <output id="scale-out" for="scale">1,0</output></label>
+      <input id="scale" name="scale" type="range" min="0" max="1.5" step="0.05" value="1" aria-describedby="scale-hint">
+      <p class="hint" id="scale-hint">0 klingt neutral, 1,5 übertrieben.</p>
+
+      <details class="more">
+        <summary>Weitere Einstellungen</summary>
+        <label class="field-label" for="seed">Startwert des Zufalls</label>
+        <input id="seed" name="seed" type="number" inputmode="numeric" min="0" max="4294967295" step="1" value="1234">
+        <label class="field-label" for="steps">Flow-Schritte</label>
+        <input id="steps" name="steps" type="number" inputmode="numeric" min="1" max="8" step="1" value="1" aria-describedby="steps-hint">
+        <p class="hint" id="steps-hint">Das Modell ist auf einen Schritt trainiert; gleicher Startwert, gleicher Ton.</p>
+      </details>
+
+      <div class="actions">
+        <button type="submit" id="speak" class="primary" disabled>Sprechen</button>
+        <button type="button" id="stop" disabled>Stopp</button>
+        <button type="button" id="save" disabled>Als WAV speichern</button>
+      </div>
+
+      <p class="status" id="status" role="status" aria-live="polite">Modell wird geladen …</p>
+      <dl class="figures" id="figures" hidden>
+        <div><dt>Erster Ton nach</dt><dd id="fig-first">–</dd></div>
+        <div><dt>Rechenzeit</dt><dd id="fig-compute">–</dd></div>
+        <div><dt>Länge</dt><dd id="fig-audio">–</dd></div>
+        <div><dt>Echtzeitfaktor</dt><dd id="fig-rtf">–</dd></div>
+      </dl>
+    </div>
+  </form>
+
+  <section class="loading" id="loading" aria-labelledby="loading-title">
+    <h2 id="loading-title">Dateien</h2>
+    <ul class="bars">
+      <li><span class="bar-name">Modell</span><progress id="p-model" max="1" value="0"></progress><span class="bar-bytes" id="b-model">–</span></li>
+      <li><span class="bar-name">Laufzeit</span><progress id="p-runtime" max="1" value="0"></progress><span class="bar-bytes" id="b-runtime">–</span></li>
+      <li><span class="bar-name">Lexikon</span><progress id="p-lexicon" max="1" value="0"></progress><span class="bar-bytes" id="b-lexicon">–</span></li>
+    </ul>
+    <p class="hint" id="load-note">Beim ersten Besuch lädt die Seite die Dateien einmal herunter; danach kommen sie aus dem Speicher deines Browsers.</p>
+  </section>
+
+  <section class="about" aria-labelledby="about-title">
+    <h2 id="about-title">Was ist das?</h2>
+    <p><a href="https://huggingface.co/SebastianBodza/Kartoffel-TinyVoca-v0.6">Kartoffel-TinyVoca v0.6</a> ist ein deutsches Sprachmodell von Sebastian Bodza: 13 Millionen Parameter, 73 Stimmen, acht Gefühle mit einstellbarer Stärke. Diese Seite führt es vollständig in deinem Browser aus, mit <a href="https://onnxruntime.ai/">ONNX Runtime Web</a> in WebAssembly. Der Text wird hier in Laute umgesetzt, das Modell rechnet hier, der Ton entsteht hier. Nichts davon wird übertragen; die Seite lädt nur ihre eigenen Dateien von dieser Adresse.</p>
+    <h3>Was gegenüber dem Original geändert wurde</h3>
+    <ul>
+      <li>Das Akustikmodell (<code>model.safetensors</code>) ist nach ONNX umgewandelt, in drei Teile: Text zu Lautdauern, Lautdauern zu Spektrum, ein Schritt des Flows. Die Gewichte sind die veröffentlichten fp16-Werte, gerechnet wird in fp32 wie im Original. Das Rauschen des Flows kommt von außen und wird mit demselben Zufallsgenerator wie in PyTorch erzeugt.</li>
+      <li>Der Vocoder (<code>onnx/vocoder.onnx</code>) läuft unverändert.</li>
+      <li>Das Textfrontend <code>dizione</code> (Zahlen, Abkürzungen, Aussprachelexikon, Ausspracheregeln für unbekannte Wörter) ist von Python nach TypeScript übertragen; das Lexikon ist in ein durchsuchbares Binärformat umgepackt, sein Inhalt ist unverändert.</li>
+      <li>Langer Text wird nach Sätzen geteilt und Satz für Satz gerechnet und abgespielt. Das Original rechnet den ganzen Text in einem Durchgang.</li>
+    </ul>
+    <h3>Lizenzen</h3>
+    <ul>
+      <li>Modell, Vocoder, Aussprachelexikon und die Zeichnung der Drillinge: Sebastian Bodza, <a href="https://creativecommons.org/licenses/by/4.0/deed.de">CC BY 4.0</a>. Das Textfrontend <code>dizione</code> ist laut Modell-Repository Apache-2.0. Die Aussprachen im Lexikon stammen laut <code>dizione</code> aus dem deutschen Wiktionary (auch über <a href="https://github.com/CUNY-CL/wikipron">WikiPron</a>); Wiktionary-Inhalte stehen unter <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de">CC BY-SA</a>, Urheber sind die Autorinnen und Autoren des Wiktionary.</li>
+      <li>ONNX Runtime Web: Microsoft, MIT-Lizenz.</li>
+      <li>Diese Seite: MIT-Lizenz; das nach TypeScript übertragene Textfrontend steht wie <code>dizione</code> unter der Apache-Lizenz 2.0. <a href="https://github.com/GottZ/kartoffel-wasm">Quelltext</a>.</li>
+    </ul>
+  </section>
+</main>
+<script type="module" src="__APP__"></script>
+</body>
+</html>

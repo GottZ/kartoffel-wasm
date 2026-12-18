@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Build Kartoffel-TinyVoca-v0.6 (SebastianBodza) for the browser and deploy it.
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: ./build.sh [--help]
+
+Fetches the model repository at the pinned revision (files checked against
+upstream.sha256), exports the acoustic model to ONNX, packs the German front-end
+data, bundles page and worker, writes the site to dist/ and installs it to
+$DEPLOY_DIR.
+
+Environment:
+  BUILD_ONLY=1     build dist/ only, do not install
+  DEPLOY_DIR       install target (default /var/www/gottz.kartoffel)
+  PYTHON_VERSION   Python for the build venv (default 3.12)
+
+Needs curl, uv, Node.js with npm. upstream/, .venv/, node_modules/, build/ and
+dist/ are not part of this repository; the first run creates them.
+EOF
+}
+
+case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    "") ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+UPSTREAM_REPO=SebastianBodza/Kartoffel-TinyVoca-v0.6
+UPSTREAM_REVISION=b4eecc2dbec76c85449f85801ef22d60a6b60b71
+DEPLOY_DIR=${DEPLOY_DIR:-/var/www/gottz.kartoffel}
+PYTHON_VERSION=${PYTHON_VERSION:-3.12}
+
+# onnxruntime-web 1.31.1 from npm (package-lock.json pins the tarball's integrity);
+# the two files the page serves are checked once more here.
+ORT_WASM_SHA256=4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d
+ORT_MJS_SHA256=30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3
+
+cd "$(dirname "$0")"
+
+# 1. upstream model repository at the pinned revision
+mkdir -p upstream/model
+while read -r sum file; do
+    target="upstream/model/$file"
+    if [ -f "$target" ] && echo "$sum  $target" | sha256sum -c --status; then
+        continue
+    fi
+    mkdir -p "$(dirname "$target")"
+    curl -fsSL --retry 3 -o "$target.part" \
+        "https://huggingface.co/$UPSTREAM_REPO/resolve/$UPSTREAM_REVISION/$file"
+    mv "$target.part" "$target"
+    echo "$sum  $target" | sha256sum -c --status || { echo "checksum mismatch: $file" >&2; exit 1; }
+done < upstream.sha256
+echo "$UPSTREAM_REVISION" > upstream/REVISION
+
+# 2. Python tools (ONNX export, front-end data)
+if [ ! -x .venv/bin/python ]; then
+    uv venv -q --python "$PYTHON_VERSION" .venv
+    uv pip install -q --python .venv/bin/python \
+        --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple \
+        --index-strategy unsafe-best-match -r tools/requirements.txt
+fi
+PY=".venv/bin/python -I"
+
+rm -rf build dist
+mkdir -p build
+$PY tools/export_onnx.py upstream/model build/onnx
+$PY tools/build_frontend_data.py upstream/model build/frontend
+
+# 3. JavaScript: runtime from npm, page and worker bundled with esbuild
+if [ ! -d node_modules/onnxruntime-web ]; then
+    npm ci --ignore-scripts --no-audit --no-fund
+fi
+echo "$ORT_WASM_SHA256  node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm" | sha256sum -c --quiet
+echo "$ORT_MJS_SHA256  node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs" | sha256sum -c --quiet
+npx --no-install tsc --noEmit -p .
+node tools/build_web.mjs --onnx build/onnx --upstream upstream/model --frontend build/frontend --out dist
+cp upstream/REVISION dist/UPSTREAM_REVISION
+ls -l dist
+
+if [ "${BUILD_ONLY:-0}" = 1 ]; then
+    echo "built dist/ (not installed)"
+    exit 0
+fi
+
+# 4. install; files from an earlier build (content-hashed names) are removed afterwards
+install -d -m 755 "$DEPLOY_DIR"
+install -m 644 dist/* "$DEPLOY_DIR"/
+for old in "$DEPLOY_DIR"/*; do
+    name=$(basename "$old")
+    if [[ "$name" =~ ^[a-z0-9-]+\.[0-9a-f]{16}\.[a-z0-9]+(\.gz)?$ ]] && [ ! -e "dist/$name" ]; then
+        rm -f "$old"
+    fi
+done
+echo "installed to $DEPLOY_DIR"

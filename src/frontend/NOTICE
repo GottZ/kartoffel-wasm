@@ -1,0 +1,13 @@
+The files in this directory are a TypeScript translation of the German text front end of
+Kartoffel-TinyVoca-v0.6 by Sebastian Bodza: the Python package `dizione` and the token
+sequence builder `tiny_voca.text`, from
+https://huggingface.co/SebastianBodza/Kartoffel-TinyVoca-v0.6 (revision
+b4eecc2dbec76c85449f85801ef22d60a6b60b71). The model repository is published under
+CC BY 4.0; its `kartoffel_tinyvoca_v6.py` describes `dizione` as Apache-2.0. This
+translation is distributed under the Apache License 2.0 (LICENSE in this directory).
+
+Changes: the logic was translated from Python to TypeScript, including emulations of the
+Python behaviour it relies on (Unicode string methods and regular expressions); the
+pronunciation lexicon and the letter-to-sound weights are read from binary files made by
+tools/build_frontend_data.py instead of lexicon.tsv and g2p.npz. The data files themselves
+are not part of this repository.

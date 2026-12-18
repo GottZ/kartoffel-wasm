@@ -1,0 +1,11 @@
+# Build and reference tools (ONNX export, front-end data, parity checks). CPU-only torch:
+#   uv pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple \
+#       --index-strategy unsafe-best-match -r tools/requirements.txt
+torch==2.16.0+cpu
+onnx==1.23.2
+onnxscript==0.7.2
+onnxruntime==1.32.0
+numpy==2.5.5
+safetensors==0.8.0
+scipy==1.18.1
+soundfile==0.14.0

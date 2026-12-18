@@ -1,0 +1,19 @@
+{
+  "name": "kartoffel-wasm",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Kartoffel-TinyVoca-v0.6 German text-to-speech in the browser (WebAssembly)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "onnxruntime-web": "1.31.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "pyodide": "314.0.8",
+    "typescript": "7.1.2"
+  }
+}
