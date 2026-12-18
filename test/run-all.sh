@@ -39,6 +39,7 @@ run parity-frontend-holdout node test/parity-frontend.cjs "$url" test/corpus/hol
 run e2e-browser node test/e2e.cjs "$url" "$out/e2e"
 run e2e-compare $PY test/e2e.py compare upstream/model "$out/e2e" "$out/e2e-ref" "$out/e2e.json" "${whisper[@]}"
 run voices node test/voices.cjs "$url" "$out/voices.json"
+run emotions node test/emotions.cjs "$url" "$out/emotions.json"
 run no-isolation node test/no-isolation.cjs "$url"
 run narrow node test/narrow.cjs "$url" "$out/narrow"
 run tempo node test/tempo.cjs "$url" "$out/tempo.json"

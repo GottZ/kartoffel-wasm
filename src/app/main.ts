@@ -52,7 +52,9 @@ function buildVoices() {
     }
     voiceSel.append(og);
   }
-  voiceSel.value = 'f01';
+  // the original's default voice, and one on which the emotions are easy to hear (f01, the first in the
+  // list, answers them least of all voices but one: README, Known limits)
+  voiceSel.value = 'm10';
 }
 
 function buildEmotions() {

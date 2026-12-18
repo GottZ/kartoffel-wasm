@@ -56,6 +56,7 @@ COOP/COEP). Browser tests use headless Chrome through a globally installed puppe
     node test/server.mjs dist 8411 &
     node test/smoke.cjs http://127.0.0.1:8411/ out/       # CSP, hosts, UI path, WAV, keyboard, cache
     node test/voices.cjs http://127.0.0.1:8411/           # all 73 voices, all 8 emotions
+    node test/emotions.cjs http://127.0.0.1:8411/         # an emotion changes the result, strength 0 does not
     node test/no-isolation.cjs http://127.0.0.1:8411/     # without COOP/COEP: one thread
     node test/narrow.cjs http://127.0.0.1:8411/ out/      # 375 px wide, touch, dark mode
     node test/parity-frontend.cjs http://127.0.0.1:8411/ test/corpus/dev.jsonl REF.jsonl
@@ -194,6 +195,14 @@ page itself 0.4 MB) and 6 KB on later visits.
   about a third of native speed; the WebAssembly convolutions of the vocoder are the cost.
 - Durations can differ from PyTorch by one frame when a predicted duration lies within about
   1e-5 of x.5 (3 of 192 706 tokens in the sweep above).
+- The emotions are the model's, and they are close to one another. Measured on the original in PyTorch
+  (one sentence, strength 1.0, seed 1234, pitch by autocorrelation): against neutral the seven emotions
+  move the median pitch by 10 % (median over the 73 voices; f voices 6 %, m voices 16 %, s voices 10 %)
+  and the length by 3 to 5 %. On m10 all seven raise it (neutral 124 Hz, the others 140 to 155 Hz, sad
+  included; the author's own samples show the same: 122 Hz neutral, 146 Hz sad, 158 Hz angry), and the
+  seven lie within 7 to 10 % of one another (median per group). 15 voices answer by under 5 %, f01 by
+  1.5 %; the page therefore starts on m10 (20 %), the original's default voice. The page and the original
+  give the same audio for the same settings (above), so nothing of this is the port's.
 - The letters f, m and s in the voice names group the voices as the model's config does; their
   meaning is not documented upstream, so the page does not name it.
 - The port follows Python 3.12 (Unicode 15.0): `tables.json` carries Python's own character
