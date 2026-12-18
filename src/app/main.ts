@@ -397,6 +397,8 @@ function stop() {
   stopAudio();
   draw();
   stopBtn.disabled = true;
+  // the worker finishes the piece it is in; a new request need not wait for that (speak() takes over)
+  speakBtn.disabled = false;
 }
 
 function save() {

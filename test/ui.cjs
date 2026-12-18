@@ -41,6 +41,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.click('#stop');
     const atStop = await st();
     await waitStatus(/^Angehalten/, 15000);
+    // "Sprechen" is free at once, whatever the worker still computes of the piece it was in
+    check('stop: Sprechen is free at once', atStop.stopDisabled && !atStop.speakDisabled, JSON.stringify(atStop));
+    await page.waitForFunction(() => !window.kartoffel.state().computing, { timeout: 120000 });
     await sleep(3000);
     const after = await st();
     check('stop: status and buttons', after.status === 'Angehalten.' && after.stopDisabled && !after.speakDisabled && !after.computing, JSON.stringify(after));
