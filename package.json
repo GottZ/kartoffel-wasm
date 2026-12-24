@@ -2,7 +2,7 @@
   "name": "kartoffel-wasm",
   "private": true,
   "version": "0.1.0",
-  "description": "Kartoffel-TinyVoca-v0.6 German text-to-speech in the browser (WebAssembly)",
+  "description": "Kartoffel-TinyVoca (Nano v0.3.3 and v0.6), German text-to-speech in the browser (WebAssembly)",
   "license": "(MIT AND Apache-2.0)",
   "type": "module",
   "scripts": {

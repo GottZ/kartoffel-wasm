@@ -1,5 +1,5 @@
-// Every voice speaks (each with one emotion, the eight emotions taking turns), and one voice speaks
-// all eight emotions. Each result must be finite audio of plausible length and energy.
+// Every voice of the model speaks (each with one emotion, the model's emotions taking turns), and one
+// voice speaks all of them. Each result must be finite audio of plausible length and energy.
 //
 //   node test/voices.cjs URL [OUT.json]
 const fs = require('fs');

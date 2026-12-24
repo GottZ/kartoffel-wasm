@@ -5,26 +5,25 @@ import * as ort from 'onnxruntime-web/wasm';
 import { Frontend, FrontendError } from '../frontend/index';
 import { splitTokens } from './chunks';
 import { seedFromNumber, torchRandn } from './rng';
-import type { Asset, Assets, FromWorker, ToWorker } from '../shared/messages';
+import type { Asset, Assets, FromWorker, ModelId, ModelInfo, SharedAsset, ToWorker, Voice } from '../shared/messages';
 
 declare const __ASSETS__: Assets;
-declare const __MODEL__: { voices: string[]; emotions: string[]; noiseScale: number; sampleRate: number };
+declare const __MODELS__: { nano: ModelInfo; 'v0.6': ModelInfo & { noiseScale: number } };
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 const post = (msg: FromWorker, transfer: Transferable[] = []) => ctx.postMessage(msg, transfer);
 
 const CACHE_NAME = 'kartoffel-assets';
 
-interface Sessions {
-  encoder: ort.InferenceSession;
-  decoder: ort.InferenceSession;
-  flow: ort.InferenceSession;
-  vocoder: ort.InferenceSession;
-}
+type Sessions<M extends ModelId> = Record<keyof Assets['models'][M], ort.InferenceSession>;
+type Loaded = { id: 'nano'; sessions: Sessions<'nano'> } | { id: 'v0.6'; sessions: Sessions<'v0.6'> };
 
-let sessions: Sessions | null = null;
+let model: Loaded | null = null;
+/** the newest request for a model; older ones that wait are skipped, one that downloads is aborted */
+let newest = 0;
+let download: AbortController | null = null;
 let frontend: Frontend | null = null;
-let loading: Promise<void> | null = null;
+let threads = 0;
 let cancelled = new Set<number>();
 let queue: Promise<void> = Promise.resolve();
 
@@ -47,7 +46,7 @@ async function inflate(asset: Asset, bytes: Uint8Array): Promise<Uint8Array> {
 }
 
 /** Fetch one asset with byte progress; a copy goes into Cache Storage (file names carry a content hash). */
-async function fetchAsset(asset: Asset, cache: Cache | null, onBytes: (loaded: number, fromCache: boolean) => void): Promise<Uint8Array> {
+async function fetchAsset(asset: Asset, cache: Cache | null, signal: AbortSignal, onBytes: (loaded: number, fromCache: boolean) => void): Promise<Uint8Array> {
   const url = new URL(asset.file, ctx.location.href).href;
   if (cache) {
     const hit = await cache.match(url);
@@ -60,7 +59,7 @@ async function fetchAsset(asset: Asset, cache: Cache | null, onBytes: (loaded: n
       await cache.delete(url);
     }
   }
-  const res = await fetch(url, { credentials: 'same-origin' });
+  const res = await fetch(url, { credentials: 'same-origin', signal });
   if (!res.ok || !res.body) throw new Error(`${asset.file}: HTTP ${res.status}`);
   const chunks: Uint8Array[] = [];
   const reader = res.body.getReader();
@@ -92,7 +91,9 @@ async function fetchAsset(asset: Asset, cache: Cache | null, onBytes: (loaded: n
 
 async function pruneCache(cache: Cache | null): Promise<void> {
   if (!cache) return;
-  const keep = new Set(Object.values(__ASSETS__).map((a) => new URL(a.file, ctx.location.href).href));
+  // files of every model stay, so switching back downloads nothing
+  const all = [__ASSETS__.shared, ...Object.values(__ASSETS__.models)].flatMap((group) => Object.values(group) as Asset[]);
+  const keep = new Set(all.map((a) => new URL(a.file, ctx.location.href).href));
   for (const req of await cache.keys()) if (!keep.has(req.url)) await cache.delete(req);
 }
 
@@ -102,45 +103,78 @@ function threadCount(requested?: number): number {
   return Math.max(1, Math.min(requested ?? 4, cores));
 }
 
-async function load(requestedThreads?: number): Promise<void> {
+const SESSION_OPTIONS: ort.InferenceSession.SessionOptions = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
+
+async function createSessions(files: Record<string, Uint8Array>): Promise<Record<string, ort.InferenceSession>> {
+  const out: Record<string, ort.InferenceSession> = {};
+  try {
+    for (const [name, bytes] of Object.entries(files)) out[name] = await ort.InferenceSession.create(bytes, SESSION_OPTIONS);
+  } catch (error) {
+    await releaseAll(out);
+    throw error;
+  }
+  return out;
+}
+
+async function releaseAll(sessions: Record<string, ort.InferenceSession>): Promise<void> {
+  for (const s of Object.values(sessions)) await s.release();
+}
+
+/** Load a model, and before the first one the runtime and the front end. */
+async function load(request: number, id: ModelId, requestedThreads?: number): Promise<void> {
+  if (request !== newest) return;
+  const { signal } = (download = new AbortController());
   const started = performance.now();
   const cache = await openCache();
-  const names = Object.keys(__ASSETS__) as (keyof Assets)[];
+  const first = frontend === null;
+  const assets: Record<string, Asset> = { ...__ASSETS__.shared, ...__ASSETS__.models[id] };
+  const shared = Object.keys(__ASSETS__.shared) as SharedAsset[];
+  const names = Object.keys(assets).filter((n) => n !== 'ortMjs');
   const loaded: Record<string, number> = {};
   const cached: Record<string, boolean> = {};
+  // what is here already: runtime and front end after the first model, the model if it is the current one
+  const needed = names.filter((n) => (shared.includes(n as SharedAsset) ? first : model?.id !== id));
+  for (const n of names) if (!needed.includes(n)) [loaded[n], cached[n]] = [assets[n].size, true];
   const report = () =>
-    post({ type: 'progress', files: names.filter((n) => n !== 'ortMjs').map((n) => ({ name: n, loaded: loaded[n] ?? 0, total: __ASSETS__[n].size, cached: !!cached[n] })) });
-  const get = (name: keyof Assets) =>
-    fetchAsset(__ASSETS__[name], cache, (bytes, hit) => {
+    post({ type: 'progress', files: names.map((n) => ({ name: n, loaded: loaded[n] ?? 0, total: assets[n].size, cached: !!cached[n] })) });
+  const get = (name: string) =>
+    fetchAsset(assets[name], cache, signal, (bytes, hit) => {
       loaded[name] = bytes;
       cached[name] = hit;
       report();
     });
   report();
-  const [wasm, enc, dec, flow, voc, lex, g2p, tables] = await Promise.all([
-    get('ortWasm'), get('encoder'), get('decoder'), get('flow'), get('vocoder'), get('lexicon'), get('g2p'), get('tables'),
-  ]);
+  const files: Record<string, Uint8Array> = {};
+  await Promise.all(needed.map(async (n) => { files[n] = await get(n); }));
+  if (request !== newest) return;
   const downloaded = performance.now();
 
-  const threads = threadCount(requestedThreads);
-  ort.env.wasm.numThreads = threads;
-  ort.env.wasm.proxy = false;
-  ort.env.wasm.wasmPaths = { mjs: new URL(__ASSETS__.ortMjs.file, ctx.location.href).href };
-  ort.env.wasm.wasmBinary = wasm.buffer as ArrayBuffer;
-  ort.env.logLevel = 'error';
-  const opts: ort.InferenceSession.SessionOptions = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
-  const encoder = await ort.InferenceSession.create(enc, opts);
-  const decoder = await ort.InferenceSession.create(dec, opts);
-  const flowS = await ort.InferenceSession.create(flow, opts);
-  const vocoder = await ort.InferenceSession.create(voc, opts);
-  sessions = { encoder, decoder, flow: flowS, vocoder };
+  if (first) {
+    threads = threadCount(requestedThreads);
+    ort.env.wasm.numThreads = threads;
+    ort.env.wasm.proxy = false;
+    ort.env.wasm.wasmPaths = { mjs: new URL(__ASSETS__.shared.ortMjs.file, ctx.location.href).href };
+    ort.env.wasm.wasmBinary = files.ortWasm.buffer as ArrayBuffer;
+    ort.env.logLevel = 'error';
+  }
+  if (model?.id !== id) {
+    // the old model goes before the new one comes: both at once would not fit on a small device
+    const old = model;
+    model = null;
+    if (old) await releaseAll(old.sessions);
+    for (const k of Object.keys(stageMs)) delete stageMs[k];
+    const graphs = Object.fromEntries(Object.keys(__ASSETS__.models[id]).map((n) => [n, files[n]]));
+    model = { id, sessions: await createSessions(graphs) } as Loaded;
+  }
   const modelsReady = performance.now();
 
-  frontend = await Frontend.load({ lexicon: lex, g2p, tables: JSON.parse(new TextDecoder().decode(tables)) });
+  frontend ??= await Frontend.load({ lexicon: files.lexicon, g2p: files.g2p, tables: JSON.parse(new TextDecoder().decode(files.tables)) });
   const frontendReady = performance.now();
   await pruneCache(cache);
   post({
     type: 'ready',
+    request,
+    model: id,
     threads,
     crossOriginIsolated: ctx.crossOriginIsolated,
     timings: {
@@ -155,7 +189,8 @@ async function load(requestedThreads?: number): Promise<void> {
   // runtime's first-run setup. A request that arrives meanwhile waits in the queue behind it.
   try {
     const ph = frontend.phonemize('Guten Tag.');
-    await vocode(await acoustic(ph.ids, ph.stress, { voice: __MODEL__.voices[0], emotion: __MODEL__.emotions[0], scale: 1, seed: 1, steps: 1 }));
+    const { voices, emotions } = __MODELS__[id];
+    await vocode(await acoustic(ph.ids, ph.stress, { voice: voices[0], emotion: emotions[0], scale: 1, seed: 1, steps: 1 }));
   } catch {
     /* only a warm-up */
   }
@@ -165,15 +200,14 @@ function tensorI64(values: readonly number[], dims: number[]) {
   return new ort.Tensor('int64', BigInt64Array.from(values, (v) => BigInt(v)), dims);
 }
 
-interface SpeakParams {
-  voice: string;
-  emotion: string;
-  scale: number;
-  seed: number;
-  steps: number;
-}
+const stageMs: Record<string, number> = {};
 
-const stageMs = { encoder: 0, decoder: 0, flow: 0, vocoder: 0 };
+async function timed<T>(stage: string, work: () => Promise<T>): Promise<T> {
+  const t = performance.now();
+  const result = await work();
+  stageMs[stage] = (stageMs[stage] ?? 0) + performance.now() - t;
+  return result;
+}
 
 interface Acoustic {
   mel: Float32Array;
@@ -183,45 +217,73 @@ interface Acoustic {
   durations: number[];
 }
 
-async function acoustic(ids: number[], stress: number[], p: SpeakParams): Promise<Acoustic> {
-  const s = sessions!;
-  const voice = __MODEL__.voices.indexOf(p.voice);
-  const emotion = __MODEL__.emotions.indexOf(p.emotion);
+const f32 = (value: number) => new ort.Tensor('float32', Float32Array.of(value), [1]);
+
+async function acoustic(ids: number[], stress: number[], p: Voice): Promise<Acoustic> {
+  if (!model) throw new Error('no model loaded');
+  const { voices, emotions } = __MODELS__[model.id];
+  const voice = voices.indexOf(p.voice);
+  const emotion = emotions.indexOf(p.emotion);
   if (voice < 0) throw new Error(`unknown voice ${p.voice}`);
   if (emotion < 0) throw new Error(`unknown emotion ${p.emotion}`);
+  return model.id === 'nano'
+    ? acousticNano(model.sessions, ids, stress, voice, emotion, p)
+    : acousticV06(model.sessions, ids, stress, voice, emotion, p);
+}
+
+/** Kartoffel-TinyVoca-Nano: one graph from tokens to mel. It draws its own noise, so there is no seed. */
+async function acousticNano(s: Sessions<'nano'>, ids: number[], stress: number[], voice: number, emotion: number, p: Voice): Promise<Acoustic> {
   const T = ids.length;
-  let t = performance.now();
-  const enc = await s.encoder.run({
+  const out = await timed('acoustic', () => s.acoustic.run({
+    tokens: tensorI64(ids, [1, T]),
+    stress: tensorI64(stress, [1, T]),
+    speaker: tensorI64([voice], [1]),
+    emotion: tensorI64([emotion], [1]),
+    strength: f32(p.scale),
+    speed: f32(1),
+    noise_scale: f32(p.noise ?? 1),
+  }));
+  const f0 = (out.f0.data as Float32Array).slice();
+  const result = {
+    mel: (out.mel.data as Float32Array).slice(),
+    f0,
+    uv: (out.uv.data as Float32Array).slice(),
+    frames: f0.length,
+    durations: Array.from(out.durations.data as BigInt64Array, (v) => Number(v)),
+  };
+  for (const t of Object.values(out)) t.dispose?.();
+  return result;
+}
+
+/** Kartoffel-TinyVoca-v0.6: tokens to durations, durations to the start of the flow, the flow's steps. */
+async function acousticV06(s: Sessions<'v0.6'>, ids: number[], stress: number[], voice: number, emotion: number, p: Voice): Promise<Acoustic> {
+  const T = ids.length;
+  const enc = await timed('encoder', () => s.encoder.run({
     tokens: tensorI64(ids, [1, T]),
     stress: tensorI64(stress, [1, T]),
     voice: tensorI64([voice], [1]),
     emotion: tensorI64([emotion], [1]),
-    emotion_scale: new ort.Tensor('float32', Float32Array.of(p.scale), [1]),
-  });
-  stageMs.encoder += performance.now() - t;
-  t = performance.now();
-  const durData = enc.durations.data as BigInt64Array;
-  const durations = Array.from(durData, (v) => Number(v));
+    emotion_scale: f32(p.scale),
+  }));
+  const durations = Array.from(enc.durations.data as BigInt64Array, (v) => Number(v));
   const frames = Math.max(1, durations.reduce((a, b) => a + b, 0));
-  const noise = torchRandn(seedFromNumber(p.seed), frames * 80);
-  const dec = await s.decoder.run({
+  const dec = await timed('decoder', () => s.decoder.run({
     h: enc.h,
     style: enc.style,
     durations: enc.durations,
-    noise: new ort.Tensor('float32', noise, [1, frames, 80]),
-    noise_scale: new ort.Tensor('float32', Float32Array.of(__MODEL__.noiseScale), [1]),
-  });
-  stageMs.decoder += performance.now() - t;
-  t = performance.now();
+    noise: new ort.Tensor('float32', torchRandn(seedFromNumber(p.seed), frames * 80), [1, frames, 80]),
+    noise_scale: f32(__MODELS__['v0.6'].noiseScale),
+  }));
   let x = dec.x;
   const steps = Math.max(1, Math.min(8, Math.round(p.steps)));
-  const dt = new ort.Tensor('float32', Float32Array.of(1 / steps), [1]);
-  for (let k = 0; k < steps; k++) {
-    const out = await s.flow.run({ x, t: new ort.Tensor('float32', Float32Array.of(k * (1 / steps)), [1]), dt, ac: dec.ac, style: enc.style });
-    if (x !== dec.x) x.dispose();
-    x = out.x_next;
-  }
-  stageMs.flow += performance.now() - t;
+  const dt = f32(1 / steps);
+  await timed('flow', async () => {
+    for (let k = 0; k < steps; k++) {
+      const out = await s.flow.run({ x, t: f32(k * (1 / steps)), dt, ac: dec.ac, style: enc.style });
+      if (x !== dec.x) x.dispose();
+      x = out.x_next;
+    }
+  });
   const xd = x.data as Float32Array;
   const mel = new Float32Array(xd.length);
   for (let i = 0; i < xd.length; i++) mel[i] = Math.fround(xd[i] * 5) - 5;
@@ -230,16 +292,22 @@ async function acoustic(ids: number[], stress: number[], p: SpeakParams): Promis
   return result;
 }
 
+/** synthesize(fade_out_ms=10): the last 10 ms fade out along half a cosine, so the end does not click. */
+function fadeOut(wave: Float32Array, sampleRate: number): void {
+  const n = Math.min(wave.length, Math.round(sampleRate * 0.01));
+  for (let i = 0; n > 1 && i < n; i++) wave[wave.length - n + i] *= 0.5 * (1 + Math.cos((Math.PI * i) / (n - 1)));
+}
+
 async function vocode(a: Acoustic): Promise<Float32Array> {
-  const t = performance.now();
-  const out = await sessions!.vocoder.run({
+  const { id, sessions } = model!;
+  const out = await timed('vocoder', () => sessions.vocoder.run({
     mel: new ort.Tensor('float32', a.mel, [1, a.frames, 80]),
     f0: new ort.Tensor('float32', a.f0, [1, a.frames]),
     uv: new ort.Tensor('float32', a.uv, [1, a.frames]),
-  });
+  }));
   const wave = (out.wave.data as Float32Array).slice();
   out.wave.dispose();
-  stageMs.vocoder += performance.now() - t;
+  if (id === 'nano') fadeOut(wave, __MODELS__.nano.sampleRate);
   // synthesize(normalize=True): peak at 0.92
   let peak = 0;
   for (let i = 0; i < wave.length; i++) peak = Math.max(peak, Math.abs(wave[i]));
@@ -250,7 +318,7 @@ async function vocode(a: Acoustic): Promise<Float32Array> {
   return wave;
 }
 
-async function speak(id: number, text: string, p: SpeakParams): Promise<void> {
+async function speak(id: number, text: string, p: Voice): Promise<void> {
   const t0 = performance.now();
   let ph;
   try {
@@ -277,7 +345,7 @@ async function speak(id: number, text: string, p: SpeakParams): Promise<void> {
     const wave = await vocode(a);
     const ms = performance.now() - t1;
     computeMs += ms;
-    const seconds = wave.length / __MODEL__.sampleRate;
+    const seconds = wave.length / __MODELS__[model!.id].sampleRate;
     audioSeconds += seconds;
     await new Promise((resolve) => setTimeout(resolve, 0));
     if (cancelled.has(id)) break;
@@ -294,16 +362,22 @@ ctx.onmessage = (event: MessageEvent<ToWorker>) => {
     cancelled.add(msg.id);
     return;
   }
+  if (msg.type === 'load') {
+    newest = msg.request;
+    download?.abort();
+  }
   queue = queue.then(async () => {
     try {
       if (msg.type === 'load') {
-        loading ??= load(msg.threads);
-        await loading;
+        try {
+          await load(msg.request, msg.model, msg.threads);
+        } catch (error) {
+          if (msg.request !== newest) return; // aborted, the next one is already waiting
+          post({ type: 'load-error', request: msg.request, current: frontend && model ? model.id : null, message: error instanceof Error ? error.message : String(error) });
+        }
       } else if (msg.type === 'speak') {
-        await loading;
         await speak(msg.id, msg.text, msg);
       } else if (msg.type === 'phonemize') {
-        await loading;
         try {
           const ph = frontend!.phonemize(msg.text);
           post({ type: 'phonemized', id: msg.id, ids: ph.ids, stress: ph.stress });
@@ -311,7 +385,6 @@ ctx.onmessage = (event: MessageEvent<ToWorker>) => {
           post({ type: 'phonemized', id: msg.id, error: error instanceof FrontendError ? error.kind : String(error) });
         }
       } else if (msg.type === 'acoustic') {
-        await loading;
         const t1 = performance.now();
         const a = await acoustic(msg.ids, msg.stress, msg);
         const wave = await vocode(a);

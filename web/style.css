@@ -136,6 +136,8 @@ select, input[type="number"] {
   margin-bottom: 1.25rem;
 }
 
+select.with-hint { margin-bottom: 0; }
+
 /* the sound track: the one drawn element of the page */
 
 .track {
@@ -251,6 +253,8 @@ input[type="range"] {
   margin: 0;
   accent-color: var(--loden);
 }
+
+input[type="range"]:disabled { opacity: 0.45; }
 
 .hint {
   font: 400 0.85rem/1.45 var(--sans);

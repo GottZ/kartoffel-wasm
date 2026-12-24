@@ -96,6 +96,13 @@ def mel_distance(a, b):
     return float(np.abs(ma - mb)[loud].mean())
 
 
+def for_whisper(wav):
+    """24 kHz to the 16 kHz faster-whisper takes a bare array to be."""
+    from scipy.signal import resample_poly
+
+    return resample_poly(np.asarray(wav, np.float32), 2, 3).astype(np.float32)
+
+
 def snr(ref, test):
     n = min(len(ref), len(test))
     err = np.asarray(ref[:n], np.float64) - np.asarray(test[:n], np.float64)

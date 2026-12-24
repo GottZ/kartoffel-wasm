@@ -21,5 +21,5 @@ cp "$PYODIDE"/{pyodide.mjs,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,py
 printf '\0' > "$WORK/frontend/g2p.bin"
 printf '{}' > "$WORK/frontend/tables.json"
 
-node tools/build_web.mjs --onnx build/onnx --upstream upstream/model --frontend "$WORK/frontend" \
+node tools/build_web.mjs --onnx build/onnx --upstream upstream/model --nano upstream/nano --frontend "$WORK/frontend" \
     --frontend-module test/proto/frontend-pyodide.ts --extra "$WORK/extra" --out build/proto-pyodide

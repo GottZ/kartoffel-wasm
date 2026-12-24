@@ -1,14 +1,18 @@
 // The page: settings, playback, WAV export and the drawn sound track. All computing happens in
 // the worker; this file only moves messages, audio buffers and numbers.
-import type { FileProgress, FromWorker, ToWorker, Voice } from '../shared/messages';
+import { MODEL_IDS } from '../shared/messages';
+import type { FileProgress, FromWorker, ModelId, ModelInfo, ToWorker, Voice } from '../shared/messages';
 import { EXAMPLES, EMOTION_NAMES } from './examples';
 import { encodeWav } from './wav';
 
 declare const __WORKER__: string;
-declare const __MODEL__: { voices: string[]; usableVoices: string[]; emotions: string[]; sampleRate: number };
+declare const __MODELS__: Record<ModelId, ModelInfo>;
+/** bytes to download per model, without runtime and lexicon */
+declare const __MODEL_BYTES__: Record<ModelId, number>;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const text = $<HTMLTextAreaElement>('text');
+const modelSel = $<HTMLSelectElement>('model');
 const voiceSel = $<HTMLSelectElement>('voice');
 const emotionBox = $<HTMLDivElement>('emotions');
 const scale = $<HTMLInputElement>('scale');
@@ -23,7 +27,8 @@ const figures = $<HTMLDListElement>('figures');
 const trackBox = $<HTMLDivElement>('track-box');
 const canvas = $<HTMLCanvasElement>('track');
 
-const SR = __MODEL__.sampleRate;
+const SR = __MODELS__.nano.sampleRate; // 24 kHz for both
+
 const numberDe = (v: number, digits = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const mb = (bytes: number) => numberDe(bytes / 1e6, 1) + ' MB';
 
@@ -34,9 +39,50 @@ function setStatus(message: string, error = false) {
 
 // ---------------------------------------------------------------- controls
 
-function buildVoices() {
+const MODEL_TEXT: Record<ModelId, { label: string; about: string; scale: string }> = {
+  nano: {
+    label: 'Nano v0.3.3, vier Gefühle',
+    about: '74 Stimmen, 6,8 Millionen Parameter.',
+    scale: 'Ohne Wirkung bei „neutral“; 0 klingt neutral. Über 1 entfernt sich die Stimme vom Original, und hohe Stimmen können bei starkem Gefühl kratzig klingen (so die Modellkarte).',
+  },
+  'v0.6': {
+    label: 'v0.6, acht Gefühle',
+    about: '73 Stimmen, 13 Millionen Parameter.',
+    scale: 'Ohne Wirkung bei „neutral“; 0 klingt neutral, 1,5 übertrieben. Wie deutlich ein Gefühl zu hören ist, hängt von der Stimme ab.',
+  },
+};
+
+function buildModels() {
+  for (const id of MODEL_IDS) {
+    const o = document.createElement('option');
+    o.value = id;
+    o.textContent = MODEL_TEXT[id].label;
+    modelSel.append(o);
+  }
+}
+
+/** Voices, emotions, examples and hints of the chosen model; voice and emotion stay if it has them. */
+function showModel(id: ModelId) {
+  // both models' default voice, and one on which the emotions are easy to hear (README, Known limits)
+  const voice = __MODELS__[id].usableVoices.includes(voiceSel.value) ? voiceSel.value : 'm10';
+  const emotion = __MODELS__[id].emotions.includes(currentEmotion()) ? currentEmotion() : 'neutral';
+  modelSel.value = id;
+  buildVoices(id);
+  voiceSel.value = voice;
+  buildEmotions(id);
+  setEmotion(emotion);
+  buildExamples(id);
+  const others = MODEL_IDS.filter((m) => m !== id).map((m) => mb(__MODEL_BYTES__[m]));
+  $('model-hint').textContent = `${MODEL_TEXT[id].about} Beim ersten Umschalten lädt die Seite das andere Modell nach (${others.join(', ')}).`;
+  $('scale-hint').textContent = MODEL_TEXT[id].scale;
+  // seed and flow steps: Nano has neither
+  $<HTMLDetailsElement>('more').hidden = id === 'nano';
+}
+
+function buildVoices(id: ModelId) {
+  voiceSel.replaceChildren();
   const groups = new Map<string, string[]>();
-  for (const v of __MODEL__.usableVoices) {
+  for (const v of __MODELS__[id].usableVoices) {
     const key = v[0];
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(v);
@@ -52,19 +98,16 @@ function buildVoices() {
     }
     voiceSel.append(og);
   }
-  // the original's default voice, and one on which the emotions are easy to hear (f01, the first in the
-  // list, answers them least of all voices but one: README, Known limits)
-  voiceSel.value = 'm10';
 }
 
-function buildEmotions() {
-  __MODEL__.emotions.forEach((e, i) => {
+function buildEmotions(id: ModelId) {
+  emotionBox.replaceChildren();
+  __MODELS__[id].emotions.forEach((e, i) => {
     const label = document.createElement('label');
     const input = document.createElement('input');
     input.type = 'radio';
     input.name = 'emotion';
     input.value = e;
-    input.checked = e === 'excited';
     if (i === 0) input.id = 'emotion-first';
     const span = document.createElement('span');
     span.textContent = EMOTION_NAMES[e] ?? e;
@@ -73,9 +116,10 @@ function buildEmotions() {
   });
 }
 
-function buildExamples() {
+function buildExamples(id: ModelId) {
   const list = $<HTMLUListElement>('examples');
-  for (const ex of EXAMPLES) {
+  list.replaceChildren();
+  for (const ex of EXAMPLES[id]) {
     const li = document.createElement('li');
     const b = document.createElement('button');
     b.type = 'button';
@@ -103,6 +147,7 @@ function buildExamples() {
 
 function setEmotion(e: string) {
   for (const input of emotionBox.querySelectorAll<HTMLInputElement>('input')) input.checked = input.value === e;
+  showScale();
 }
 
 function currentEmotion(): string {
@@ -111,6 +156,7 @@ function currentEmotion(): string {
 
 function showScale() {
   scaleOut.textContent = numberDe(Number(scale.value), 2).replace(/0$/, '');
+  scale.disabled = currentEmotion() === 'neutral'; // nothing to scale
 }
 
 function settings(): Voice {
@@ -129,10 +175,14 @@ function settings(): Voice {
 
 const params = new URLSearchParams(location.search);
 const worker = new Worker(__WORKER__, { type: 'module' });
+type Ready = Extract<FromWorker, { type: 'ready' }>;
+let modelId: ModelId = MODEL_IDS.find((id) => id === params.get('model')) ?? MODEL_IDS[0];
 let ready = false;
-let readyInfo: Extract<FromWorker, { type: 'ready' }> | null = null;
-let readyResolve: (v: Extract<FromWorker, { type: 'ready' }>) => void;
-const readyPromise = new Promise<Extract<FromWorker, { type: 'ready' }>>((r) => (readyResolve = r));
+let readyResolve: (v: Ready) => void;
+let readyPromise = new Promise<Ready>((r) => (readyResolve = r));
+let lastReady: Ready | null = null;
+let loadRequest = 0;
+let fileCount = 0;
 const pending = new Map<number, (msg: FromWorker) => void>();
 let nextId = 1;
 
@@ -140,8 +190,42 @@ function send(msg: ToWorker) {
   worker.postMessage(msg);
 }
 
+const threadsParam = params.get('threads');
+
+const LOADING = 'Modell wird geladen …';
+
+function loadModel() {
+  ready = false;
+  speakBtn.disabled = true;
+  readyPromise = new Promise((r) => (readyResolve = r));
+  setStatus(LOADING);
+  send({ type: 'load', request: ++loadRequest, model: modelId, threads: threadsParam ? Number(threadsParam) : undefined });
+}
+
+function switchModel(id: ModelId) {
+  if (id === modelId) return;
+  if (current) {
+    stop();
+    // what the worker still answers for the old run must not touch status and buttons any more
+    generation++;
+    current = 0;
+  }
+  modelId = id;
+  showModel(id);
+  nameModelInAddress();
+  loadModel();
+}
+
+/** The address names the model, so a reload or a copied link opens the same one. */
+function nameModelInAddress() {
+  if (modelId === MODEL_IDS[0]) params.delete('model');
+  else params.set('model', modelId);
+  const query = params.toString();
+  history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+}
+
 const GROUPS: Record<string, string[]> = {
-  model: ['encoder', 'decoder', 'flow', 'vocoder'],
+  model: ['acoustic', 'encoder', 'decoder', 'flow', 'vocoder'],
   runtime: ['ortWasm'],
   lexicon: ['lexicon', 'g2p', 'tables'],
 };
@@ -162,16 +246,33 @@ function showProgress(files: FileProgress[]) {
 worker.onmessage = (event: MessageEvent<FromWorker>) => {
   const msg = event.data;
   if (msg.type === 'progress') {
+    fileCount = msg.files.length;
     showProgress(msg.files);
     return;
   }
+  if (msg.type === 'load-error') {
+    if (msg.request !== loadRequest) return;
+    const failed = `Das Modell ließ sich nicht laden (${msg.message}).`;
+    if (!msg.current) setStatus(`${failed} Lade die Seite neu oder wähl das andere Modell.`, true);
+    else {
+      setStatus(`${failed} Die Seite spricht weiter mit dem vorigen; lade sie neu, falls es dabei bleibt.`, true);
+      modelId = msg.current;
+      showModel(modelId);
+      nameModelInAddress();
+      ready = true;
+      speakBtn.disabled = false;
+      if (lastReady) readyResolve(lastReady);
+    }
+    return;
+  }
   if (msg.type === 'ready') {
+    if (msg.request !== loadRequest) return; // another one was chosen meanwhile
+    lastReady = msg;
     ready = true;
-    readyInfo = msg;
     speakBtn.disabled = false;
     const secs = numberDe(msg.timings.total / 1000, 1);
     setStatus(`Bereit nach ${secs} s, rechnet mit ${msg.threads} ${msg.threads === 1 ? 'Thread' : 'Threads'}.`);
-    $<HTMLParagraphElement>('load-note').textContent = msg.fromCache.length
+    $<HTMLParagraphElement>('load-note').textContent = msg.fromCache.length === fileCount
       ? 'Die Dateien kamen aus dem Speicher deines Browsers.'
       : 'Die Dateien liegen jetzt im Speicher deines Browsers; der nächste Besuch lädt nichts erneut herunter.';
     readyResolve(msg);
@@ -181,9 +282,6 @@ worker.onmessage = (event: MessageEvent<FromWorker>) => {
   else if (msg.type === 'error') setStatus(`Fehler: ${msg.message}`, true);
 };
 worker.onerror = (event) => setStatus(`Der Rechen-Worker ist abgestürzt: ${event.message}`, true);
-
-const threadsParam = params.get('threads');
-send({ type: 'load', threads: threadsParam ? Number(threadsParam) : undefined });
 
 // ---------------------------------------------------------------- playback
 
@@ -357,7 +455,7 @@ async function speak() {
   stopBtn.disabled = false;
   saveBtn.disabled = true;
   setStatus('Rechnet …');
-  lastName = `kartoffel-${v.voice}-${v.emotion}`;
+  lastName = `kartoffel-${modelId}-${v.voice}-${v.emotion}`;
   try {
     const result = await run(value, v, (samples) => {
       if (!latest() || halted === mine) return;
@@ -389,7 +487,7 @@ async function speak() {
     else if (kind === 'nothing') setStatus('In diesem Text ist nichts zum Aussprechen: keine Wörter, Zahlen oder Buchstaben.', true);
     else setStatus(`Fehler beim Rechnen: ${(error as Error).message}`, true);
   } finally {
-    if (latest()) speakBtn.disabled = false;
+    if (latest()) speakBtn.disabled = !ready;
   }
 }
 
@@ -400,7 +498,7 @@ function stop() {
   draw();
   stopBtn.disabled = true;
   // the worker finishes the piece it is in; a new request need not wait for that (speak() takes over)
-  speakBtn.disabled = false;
+  speakBtn.disabled = !ready;
 }
 
 function save() {
@@ -422,10 +520,12 @@ $('desk').addEventListener('submit', (event) => {
 });
 stopBtn.addEventListener('click', () => {
   stop();
-  setStatus('Angehalten.');
+  setStatus(ready ? 'Angehalten.' : LOADING);
 });
 saveBtn.addEventListener('click', save);
 scale.addEventListener('input', showScale);
+emotionBox.addEventListener('change', showScale);
+modelSel.addEventListener('change', () => switchModel(modelSel.value as ModelId));
 text.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
@@ -433,14 +533,17 @@ text.addEventListener('keydown', (event) => {
   }
 });
 
-buildVoices();
-buildEmotions();
-buildExamples();
-showScale();
+buildModels();
+showModel(modelId);
+loadModel();
 
 // Hooks for the automated tests (test/*.cjs); the page itself does not use them.
 (window as unknown as { kartoffel: unknown }).kartoffel = {
-  ready: () => readyPromise.then(() => readyInfo),
+  ready: () => readyPromise,
+  use: (id: ModelId) => {
+    switchModel(id);
+    return readyPromise;
+  },
   phonemize: (value: string) =>
     new Promise((resolve) => {
       const id = nextId++;
@@ -468,6 +571,8 @@ showScale();
     }),
   wav: () => (pieces.length ? encodeWav(pieces, SR).arrayBuffer().then((b) => Array.from(new Uint8Array(b))) : null),
   state: () => ({
+    model: modelId,
+    ready,
     pieces: pieces.length,
     samples: pieces.reduce((a, p) => a + p.length, 0),
     playing: sources.length,

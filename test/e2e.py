@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from kartoffel_ref import OnnxPipeline, load_upstream, mel_distance  # noqa: E402
+from kartoffel_ref import OnnxPipeline, for_whisper, load_upstream, mel_distance  # noqa: E402
 
 G = "Ich kann es kaum glauben, dass wir das heute wirklich geschafft haben"
 EXAMPLES = [
@@ -112,7 +112,7 @@ def compare(upstream, browser, refdir, out, whisper_model=None):
         asr = WhisperModel(whisper_model, device="cpu", compute_type="int8", cpu_threads=4)
 
     def transcribe(wav):
-        segments, _ = asr.transcribe(np.asarray(wav, np.float32), language="de", beam_size=5,
+        segments, _ = asr.transcribe(for_whisper(wav), language="de", beam_size=5,
                                      condition_on_previous_text=False)
         return " ".join(s.text.strip() for s in segments)
 

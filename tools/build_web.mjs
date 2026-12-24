@@ -1,7 +1,10 @@
 // Assemble dist/: content-hashed runtime, models and front-end data, bundled app and worker.
 //
-//   node tools/build_web.mjs --onnx DIR --upstream DIR --frontend DIR --out DIR
+//   node tools/build_web.mjs --onnx DIR --upstream DIR --nano DIR --frontend DIR --out DIR
 //       [--frontend-module FILE --extra DIR]
+//
+// --upstream is the repository of v0.6, --nano that of Nano; --onnx holds the exported acoustic
+// graphs of v0.6 and Nano's vocoder (tools/export_onnx.py, tools/nano_vocoder.py).
 //
 // --frontend-module replaces src/frontend/index.ts in the worker bundle and --extra copies more
 // files into dist/; test/proto uses both to build the Pyodide variant it measures.
@@ -21,6 +24,7 @@ const root = resolve(new URL('..', import.meta.url).pathname);
 const out = resolve(args.out ?? join(root, 'dist'));
 const onnxDir = resolve(args.onnx);
 const upstream = resolve(args.upstream);
+const nano = resolve(args.nano);
 const frontendDir = resolve(args.frontend);
 const ortDir = join(root, 'node_modules', 'onnxruntime-web', 'dist');
 const frontendModule = args['frontend-module'] ? resolve(args['frontend-module']) : null;
@@ -56,26 +60,53 @@ function writeHashed(name, content) {
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
-const config = JSON.parse(readFileSync(join(upstream, 'config.json'), 'utf8'));
-const model = {
-  voices: config.speakers,
-  usableVoices: config.speakers.filter((v) => v !== 'f04'),
-  emotions: config.emotions,
-  noiseScale: config.arch.default_noise_scale,
-  sampleRate: config.sample_rate,
+const v06Config = JSON.parse(readFileSync(join(upstream, 'config.json'), 'utf8'));
+const nanoConfig = JSON.parse(readFileSync(join(nano, 'config.json'), 'utf8'));
+const models = {
+  nano: {
+    voices: nanoConfig.speakers,
+    usableVoices: nanoConfig.speakers,
+    emotions: nanoEmotions(readFileSync(join(nano, 'kartoffel_tinyvoca.py'), 'utf8')),
+    sampleRate: nanoConfig.sample_rate,
+  },
+  'v0.6': {
+    voices: v06Config.speakers,
+    usableVoices: v06Config.speakers.filter((v) => v !== 'f04'),
+    emotions: v06Config.emotions,
+    noiseScale: v06Config.arch.default_noise_scale,
+    sampleRate: v06Config.sample_rate,
+  },
 };
+
+/** Nano's config.json does not name the emotions; their order (the graph's input) is in the wrapper. */
+function nanoEmotions(source) {
+  const tuple = /^EMOTIONS = \(([^)]*)\)$/m.exec(source);
+  const names = tuple ? [...tuple[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]) : [];
+  if (names[0] !== 'neutral') throw new Error('EMOTIONS not found in kartoffel_tinyvoca.py');
+  return names;
+}
 
 const ortMjs = hashed(join(ortDir, 'ort-wasm-simd-threaded.mjs'));
 const assets = {
-  ortWasm: hashedGz(join(ortDir, 'ort-wasm-simd-threaded.wasm')),
-  ortMjs: { ...ortMjs, rawSize: ortMjs.size },
-  encoder: hashedGz(join(onnxDir, 'encoder.onnx')),
-  decoder: hashedGz(join(onnxDir, 'decoder.onnx')),
-  flow: hashedGz(join(onnxDir, 'flow.onnx')),
-  vocoder: hashedGz(join(upstream, 'onnx', 'vocoder.onnx')),
-  lexicon: hashedGz(join(frontendDir, 'lexicon.bin')),
-  g2p: hashedGz(join(frontendDir, 'g2p.bin')),
-  tables: hashedGz(join(frontendDir, 'tables.json')),
+  shared: {
+    ortWasm: hashedGz(join(ortDir, 'ort-wasm-simd-threaded.wasm')),
+    ortMjs: { ...ortMjs, rawSize: ortMjs.size },
+    lexicon: hashedGz(join(frontendDir, 'lexicon.bin')),
+    g2p: hashedGz(join(frontendDir, 'g2p.bin')),
+    tables: hashedGz(join(frontendDir, 'tables.json')),
+  },
+  models: {
+    nano: {
+      acoustic: hashedGz(join(nano, 'onnx', 'acoustic.onnx'), 'nano-acoustic.onnx'),
+      vocoder: hashedGz(join(onnxDir, 'nano-vocoder.onnx')),
+    },
+    'v0.6': {
+      encoder: hashedGz(join(onnxDir, 'encoder.onnx')),
+      decoder: hashedGz(join(onnxDir, 'decoder.onnx')),
+      flow: hashedGz(join(onnxDir, 'flow.onnx')),
+      vocoder: hashedGz(join(upstream, 'onnx', 'vocoder.onnx')),
+    },
+  },
 };
 
 const common = {
@@ -95,14 +126,15 @@ const workerBuild = await build({
   plugins: frontendModule
     ? [{ name: 'frontend-module', setup: (b) => b.onResolve({ filter: /frontend\/index$/ }, () => ({ path: frontendModule })) }]
     : [],
-  define: { __ASSETS__: JSON.stringify(assets), __MODEL__: JSON.stringify(model) },
+  define: { __ASSETS__: JSON.stringify(assets), __MODELS__: JSON.stringify(models) },
 });
 const workerFile = writeHashed('worker.js', workerBuild.outputFiles[0].contents);
 
+const modelBytes = Object.fromEntries(Object.entries(assets.models).map(([id, files]) => [id, Object.values(files).reduce((n, a) => n + a.size, 0)]));
 const appBuild = await build({
   ...common,
   entryPoints: [join(root, 'src', 'app', 'main.ts')],
-  define: { __WORKER__: JSON.stringify('./' + workerFile), __MODEL__: JSON.stringify(model) },
+  define: { __WORKER__: JSON.stringify('./' + workerFile), __MODELS__: JSON.stringify(models), __MODEL_BYTES__: JSON.stringify(modelBytes) },
 });
 const appFile = writeHashed('app.js', appBuild.outputFiles[0].contents);
 const styleFile = writeHashed('style.css', readFileSync(join(root, 'web', 'style.css')));
@@ -127,10 +159,7 @@ if (args.extra) for (const f of readdirSync(resolve(args.extra))) copyFileSync(j
 
 const manifest = { assets, worker: workerFile, app: appFile, style: styleFile, mascot: mascot.file };
 writeFileSync(join(out, 'build.json'), JSON.stringify(manifest, null, 1) + '\n');
-let total = 0;
-let raw = 0;
-for (const a of Object.values(assets)) {
-  total += a.size;
-  raw += a.rawSize;
+const sum = (group) => Object.values(group).reduce((n, a) => n + a.size, 0);
+for (const [id, files] of Object.entries(assets.models)) {
+  console.log(`dist: ${id}: ${((sum(assets.shared) + sum(files)) / 1e6).toFixed(1)} MB downloaded by the worker on a first visit, ${(sum(files) / 1e6).toFixed(1)} MB of it the model`);
 }
-console.log(`dist: ${Object.keys(assets).length} assets, ${(total / 1e6).toFixed(1)} MB downloaded by the worker (${(raw / 1e6).toFixed(1)} MB inflated)`);

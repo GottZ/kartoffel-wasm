@@ -29,7 +29,7 @@ const TEXT = 'Ich kann es kaum glauben, dass wir das heute wirklich geschafft ha
       const voiced = [];
       for (let i = 0; i < a.f0.length; i++) if ((a.uv[i] ?? 1) > 0.5 && a.f0[i] > 0) voiced.push(a.f0[i]);
       return { mel: Array.from(a.mel), f0: voiced.reduce((s, x) => s + x, 0) / Math.max(1, voiced.length), samples: a.wave.length };
-    }, ph.ids, ph.stress, { voice: 'm10', emotion, scale, seed: 1234, steps: 1 });
+    }, ph.ids, ph.stress, { voice: 'm10', emotion, scale, seed: 1234, steps: 1, noise: 0 }); // noise 0: Nano has no seed
     const distance = (a, b) => {
       const n = Math.min(a.length, b.length);
       let d = 0;
@@ -48,10 +48,12 @@ const TEXT = 'Ich kann es kaum glauben, dass wir das heute wirklich geschafft ha
       const same = off.mel.length === zero.mel.length && off.mel.every((v, i) => v === zero.mel[i]);
       const d = distance(on.mel, neutral.mel);
       const pitch = (on.f0 / neutral.f0 - 1) * 100;
-      rows.push({ emotion, identicalAtZero: same, melDistance: d, pitchPercent: pitch, seconds: on.samples / 24000 });
+      const length = (on.samples / neutral.samples - 1) * 100;
+      rows.push({ emotion, lengthPercent: length, identicalAtZero: same, melDistance: d, pitchPercent: pitch, seconds: on.samples / 24000 });
       check(`${emotion}: strength 0 is neutral`, same);
-      // m10 on the original: every emotion is more than 1.0 away in the log-mel mean and 14 to 25 % up in pitch
-      check(`${emotion}: strength 1 changes the result`, d > 0.5 && Math.abs(pitch) > 5, `mel ${d.toFixed(2)}, pitch ${pitch.toFixed(1)} %`);
+      // v0.6 on m10: every emotion is more than 1.0 away in the log-mel mean and 14 to 25 % up in pitch;
+      // Nano is more than 3.0 away, and sad shows in the length more than in the pitch
+      check(`${emotion}: strength 1 changes the result`, d > 0.5 && (Math.abs(pitch) > 5 || Math.abs(length) > 5), `mel ${d.toFixed(2)}, pitch ${pitch.toFixed(1)} %, length ${length.toFixed(1)} %`);
     }
     const foreign = foreignHosts(state, url);
     check('no foreign hosts, no console problems', !foreign.length && !state.problems.length, [...foreign, ...state.problems].join(' | '));

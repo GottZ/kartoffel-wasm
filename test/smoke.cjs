@@ -70,7 +70,8 @@ const check = (name, ok, detail = '') => {
 
     // second visit: everything from Cache Storage
     const second = await openReady(browser, url);
-    check('second visit from cache', second.ready.fromCache.length === 8, `${second.ready.fromCache.length} of 8 asset files from cache, ready in ${second.readyMs} ms, ${second.state.bytes} bytes over the wire`);
+    const files = ready.model === 'nano' ? 6 : 8;
+    check('second visit from cache', second.ready.fromCache.length === files, `${second.ready.fromCache.length} of ${files} asset files from cache, ready in ${second.readyMs} ms, ${second.state.bytes} bytes over the wire`);
     check('second visit no problems', second.state.problems.length === 0, second.state.problems.join(' | '));
     await second.page.close();
   } finally {

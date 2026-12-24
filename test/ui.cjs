@@ -73,13 +73,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await setText(LONG);
     await page.click('#speak');
     await waitStatus(/^Spricht/);
-    const examples = await page.$$('.example');
-    await examples[4].click();
+    const example = (await page.$$('.example'))[4];
+    const wanted = await example.$eval('.example-text', (el) => el.textContent);
+    await example.click();
     await waitStatus(/^Fertig/);
     await sleep(3000);
     const ex = await st();
     const textNow = await page.$eval('#text', (el) => el.value);
-    check('example while speaking replaces the text', ex.status === 'Fertig: 1 Abschnitt.' && ex.pieces === 1 && /Wahnsinn/.test(textNow) && !ex.computing,
+    check('example while speaking replaces the text', ex.status === 'Fertig: 1 Abschnitt.' && ex.pieces === 1 && textNow === wanted && !ex.computing,
       JSON.stringify(ex));
 
     // 4. Ctrl+Enter in the text field speaks

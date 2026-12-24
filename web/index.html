@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Kartoffel-TinyVoca im Browser – deutsche Sprachausgabe auf deinem Gerät</title>
-<meta name="description" content="Das deutsche Sprachmodell Kartoffel-TinyVoca v0.6 von Sebastian Bodza, vollständig im Browser: 73 Stimmen, acht Gefühle, nichts verlässt dein Gerät.">
+<meta name="description" content="Das deutsche Sprachmodell Kartoffel-TinyVoca von Sebastian Bodza, vollständig im Browser: Nano v0.3.3 und v0.6, 74 Stimmen, einstellbare Gefühle, nichts verlässt dein Gerät.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="__STYLE__">
 </head>
@@ -14,7 +14,7 @@
   <header class="masthead">
     <div class="title">
       <h1>Kartoffel-TinyVoca</h1>
-      <p class="lede">Deutsche Sprachausgabe mit 73 Stimmen und acht Gefühlen. Gerechnet wird in diesem Browserfenster; dein Text und der Ton verlassen dein Gerät nicht.</p>
+      <p class="lede">Deutsche Sprachausgabe mit 74 Stimmen und einstellbaren Gefühlen. Gerechnet wird in diesem Browserfenster; dein Text und der Ton verlassen dein Gerät nicht.</p>
     </div>
     <img class="mascot" src="__MASCOT__" width="512" height="512" alt="Gezeichnete Kartoffeln mit Hüten und Kopfhörern singen um ein Mikrofon, darüber ein Band mit der Aufschrift „Drillinge!“">
   </header>
@@ -34,6 +34,10 @@
     </div>
 
     <div class="controls">
+      <label class="field-label" for="model">Modell</label>
+      <select id="model" name="model" class="with-hint" aria-describedby="model-hint"></select>
+      <p class="hint" id="model-hint"></p>
+
       <label class="field-label" for="voice">Stimme</label>
       <select id="voice" name="voice"></select>
 
@@ -44,9 +48,9 @@
 
       <label class="field-label" for="scale">Stärke des Gefühls <output id="scale-out" for="scale">1,0</output></label>
       <input id="scale" name="scale" type="range" min="0" max="1.5" step="0.05" value="1" aria-describedby="scale-hint">
-      <p class="hint" id="scale-hint">0 klingt neutral, 1,5 übertrieben. Wie deutlich ein Gefühl zu hören ist, hängt von der Stimme ab.</p>
+      <p class="hint" id="scale-hint"></p>
 
-      <details class="more">
+      <details class="more" id="more" hidden>
         <summary>Weitere Einstellungen</summary>
         <label class="field-label" for="seed">Startwert des Zufalls</label>
         <input id="seed" name="seed" type="number" inputmode="numeric" min="0" max="4294967295" step="1" value="1234">
@@ -83,17 +87,22 @@
 
   <section class="about" aria-labelledby="about-title">
     <h2 id="about-title">Was ist das?</h2>
-    <p><a href="https://huggingface.co/SebastianBodza/Kartoffel-TinyVoca-v0.6">Kartoffel-TinyVoca v0.6</a> ist ein deutsches Sprachmodell von Sebastian Bodza: 13 Millionen Parameter, 73 Stimmen, acht Gefühle mit einstellbarer Stärke. Diese Seite führt es vollständig in deinem Browser aus, mit <a href="https://onnxruntime.ai/">ONNX Runtime Web</a> in WebAssembly. Der Text wird hier in Laute umgesetzt, das Modell rechnet hier, der Ton entsteht hier. Nichts davon wird übertragen; die Seite lädt nur ihre eigenen Dateien von dieser Adresse.</p>
+    <p>Kartoffel-TinyVoca ist eine Familie kleiner deutscher Sprachmodelle von Sebastian Bodza. Diese Seite führt zwei davon vollständig in deinem Browser aus, mit <a href="https://onnxruntime.ai/">ONNX Runtime Web</a> in WebAssembly:</p>
+    <ul>
+      <li><a href="https://huggingface.co/SebastianBodza/Kartoffel-TinyVoca-Nano">Kartoffel-TinyVoca-Nano v0.3.3</a>: 6,8 Millionen Parameter, 74 Stimmen, vier Gefühle (neutral, wütend, fröhlich, traurig) mit einstellbarer Stärke. Damit startet die Seite.</li>
+      <li><a href="https://huggingface.co/SebastianBodza/Kartoffel-TinyVoca-Small">Kartoffel-TinyVoca-v0.6</a>, das größere Geschwistermodell: 13 Millionen Parameter, 73 Stimmen, acht Gefühle. Es wird erst geladen, wenn du es auswählst.</li>
+    </ul>
+    <p>Der Text wird hier in Laute umgesetzt, das Modell rechnet hier, der Ton entsteht hier. Nichts davon wird übertragen; die Seite lädt nur ihre eigenen Dateien von dieser Adresse.</p>
     <h3>Was gegenüber dem Original geändert wurde</h3>
     <ul>
-      <li>Das Akustikmodell (<code>model.safetensors</code>) ist nach ONNX umgewandelt, in drei Teile: Text zu Lautdauern, Lautdauern zu Spektrum, ein Schritt des Flows. Die Gewichte sind die veröffentlichten fp16-Werte, gerechnet wird in fp32 wie im Original. Das Rauschen des Flows kommt von außen und wird mit demselben Zufallsgenerator wie in PyTorch erzeugt.</li>
-      <li>Der Vocoder (<code>onnx/vocoder.onnx</code>) läuft unverändert.</li>
-      <li>Das Textfrontend <code>dizione</code> (Zahlen, Abkürzungen, Aussprachelexikon, Ausspracheregeln für unbekannte Wörter) ist von Python nach TypeScript übertragen; das Lexikon ist in ein durchsuchbares Binärformat umgepackt, sein Inhalt ist unverändert.</li>
+      <li>Nano läuft mit den veröffentlichten ONNX-Dateien. <code>onnx/acoustic.onnx</code> ist unverändert; in <code>onnx/vocoder.onnx</code> wird die Phase der Anregung in doppelter Genauigkeit aufsummiert, wie im PyTorch-Original, sonst verstimmt sie sich in langen Sätzen. Das kurze Ausblenden am Ende (10 ms) und das Anheben auf vollen Pegel, die nicht in diesen Dateien stecken, rechnet die Seite wie das Original. Den Zufall würfeln beide Dateien selbst, deshalb klingt derselbe Satz nie bitgleich.</li>
+      <li>Das Akustikmodell von v0.6 (<code>model.safetensors</code>) ist nach ONNX umgewandelt, in drei Teile: Text zu Lautdauern, Lautdauern zu Spektrum, ein Schritt des Flows. Die Gewichte sind die veröffentlichten fp16-Werte, gerechnet wird in fp32 wie im Original. Das Rauschen des Flows kommt von außen und wird mit demselben Zufallsgenerator wie in PyTorch erzeugt. Sein Vocoder läuft unverändert.</li>
+      <li>Das Textfrontend <code>dizione</code> (Zahlen, Abkürzungen, Aussprachelexikon, Ausspracheregeln für unbekannte Wörter), bei beiden Modellen dasselbe, ist von Python nach TypeScript übertragen; das Lexikon ist in ein durchsuchbares Binärformat umgepackt, sein Inhalt ist unverändert.</li>
       <li>Langer Text wird nach Sätzen geteilt und Satz für Satz gerechnet und abgespielt. Das Original rechnet den ganzen Text in einem Durchgang.</li>
     </ul>
     <h3>Lizenzen</h3>
     <ul>
-      <li>Modell, Vocoder, Aussprachelexikon und die Zeichnung der Drillinge: Sebastian Bodza, <a href="https://creativecommons.org/licenses/by/4.0/deed.de">CC BY 4.0</a>. Das Textfrontend <code>dizione</code> ist laut Modell-Repository Apache-2.0. Die Aussprachen im Lexikon stammen laut <code>dizione</code> aus dem deutschen Wiktionary (auch über <a href="https://github.com/CUNY-CL/wikipron">WikiPron</a>); Wiktionary-Inhalte stehen unter <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de">CC BY-SA</a>, Urheber sind die Autorinnen und Autoren des Wiktionary.</li>
+      <li>Beide Modelle samt Vocoder, das Aussprachelexikon und die Zeichnung der Drillinge: Sebastian Bodza, <a href="https://creativecommons.org/licenses/by/4.0/deed.de">CC BY 4.0</a>. Das Textfrontend <code>dizione</code> ist laut den Modell-Repositorys Apache-2.0. Die Aussprachen im Lexikon stammen laut <code>dizione</code> aus dem deutschen Wiktionary (auch über <a href="https://github.com/CUNY-CL/wikipron">WikiPron</a>); Wiktionary-Inhalte stehen unter <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.de">CC BY-SA</a>, Urheber sind die Autorinnen und Autoren des Wiktionary.</li>
       <li>ONNX Runtime Web 1.31.1: Microsoft, <a href="onnxruntime-LICENSE.txt">MIT-Lizenz</a>; die enthaltenen Fremdbibliotheken (u. a. Abseil, Protocol Buffers, Eigen, FlatBuffers, ONNX) mit ihren Lizenzen stehen in den <a href="onnxruntime-ThirdPartyNotices.txt">Third Party Notices</a>.</li>
       <li>Diese Seite: <a href="LICENSE.txt">MIT-Lizenz</a>; das nach TypeScript übertragene Textfrontend steht wie <code>dizione</code> unter der <a href="frontend-LICENSE.txt">Apache-Lizenz 2.0</a> (<a href="frontend-NOTICE.txt">Herkunft und Änderungen</a>). <a href="https://github.com/GottZ/kartoffel-wasm">Quelltext</a>.</li>
     </ul>
